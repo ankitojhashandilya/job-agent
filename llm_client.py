@@ -157,7 +157,12 @@ def generate_json(
     if settings.llm_provider == "ollama":
         from ollama_client import generate_json as generate_local
 
-        return generate_local(prefix + "\n" + prompt if prefix else prompt)
+        combined = prefix + "\n" + prompt if prefix else prompt
+        return (
+            generate_local(combined, schema=schema)
+            if schema is not None
+            else generate_local(combined)
+        )
     if schema is None:
         raise LLMError("OpenAI calls require an explicit output schema.")
     model = model or settings.openai_model

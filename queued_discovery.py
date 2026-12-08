@@ -60,6 +60,7 @@ def run_queued_discovery(
                 "schema": ANALYSIS_SCHEMA,
                 "cloud_instructions": ANALYSIS_INSTRUCTIONS,
                 "prompt": scorer.SCORING_PROMPT,
+                "local_retrieval": settings.ollama_retrieval,
                 "feedback": store.feedback(),
             },
             sort_keys=True,

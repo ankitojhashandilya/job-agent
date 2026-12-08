@@ -129,6 +129,7 @@ class Settings:
     )
     ollama_timeout: int = 180
     ollama_retries: int = 3
+    ollama_retrieval: bool = True
 
     # Provider selection is explicit. Existing installations retain Ollama.
     llm_provider: str = "ollama"
@@ -281,6 +282,7 @@ class Settings:
             ollama_url=_env_str("OLLAMA_URL", "http://localhost:11434/api/generate"),
             ollama_model=_env_str("OLLAMA_MODEL", "qwen3:8b"),
             ollama_timeout=_env_int("OLLAMA_TIMEOUT", 180),
+            ollama_retrieval=_env_bool("JOB_AGENT_OLLAMA_RETRIEVAL", True),
             llm_provider=_env_str("JOB_AGENT_LLM_PROVIDER", "ollama").strip().lower(),
             openai_api_key=_project_env.get("OPENAI_API_KEY") or _env_str("OPENAI_API_KEY", ""),
             openai_base_url=_env_str("OPENAI_BASE_URL", "https://api.openai.com/v1"),

@@ -22,6 +22,17 @@ from llm_client import generate_json, provider_identity
 from matching import ANALYSIS_SCHEMA, cloud_input, validate_analysis, weighted_technical_score
 from prompts import SCORING_PROMPT
 
+LOCAL_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "matched_skills": {"type": "array", "maxItems": 10, "items": {"type": "string"}},
+        "missing_skills": {"type": "array", "maxItems": 10, "items": {"type": "string"}},
+        "reason": {"type": "string", "maxLength": 200},
+    },
+    "required": ["matched_skills", "missing_skills", "reason"],
+}
+
 
 @lru_cache(maxsize=1)
 def load_resume_profile() -> dict:
@@ -41,6 +52,10 @@ def load_candidate_profile() -> dict:
 
 def build_prompt(job: dict) -> str:
     resume_profile = load_resume_profile()
+    if settings.ollama_retrieval:
+        from resume_retrieval import retrieve_profile
+
+        resume_profile = retrieve_profile(resume_profile, job)
     candidate_profile = load_candidate_profile()
 
     # Job.to_dict() also contains raw.description. Sending the full object
@@ -49,11 +64,17 @@ def build_prompt(job: dict) -> str:
         key: job.get(key, "") for key in ("title", "company", "location", "description")
     }
     compact = {"separators": (",", ":"), "ensure_ascii": False, "sort_keys": True}
-    return SCORING_PROMPT.format(
+    prompt = SCORING_PROMPT.format(
         resume_profile=json.dumps(resume_profile, **compact),
         candidate_profile=json.dumps(candidate_profile, **compact),
         job=json.dumps(semantic_job, **compact),
     )
+    if resume_profile.get("partial_profile"):
+        prompt += (
+            "\nResume evidence is retrieved and partial. Absence from excerpts is unknown, "
+            "not a missing skill. Only list explicitly documented gaps as missing."
+        )
+    return prompt
 
 
 def normalize_score(value) -> int:
@@ -185,7 +206,7 @@ def score_job(
     else:
         started = time.monotonic()
         print(f"  Analyzing fit with {OLLAMA_MODEL}: {job.get('title', '')}", flush=True)
-        response = generate_json(prompt)
+        response = generate_json(prompt, schema=LOCAL_SCHEMA)
         if (
             not isinstance(response, dict)
             or not all(key in response for key in ("matched_skills", "missing_skills", "reason"))
@@ -201,8 +222,17 @@ def score_job(
         print(f"  Analysis completed in {time.monotonic() - started:.1f}s")
     # Recompute deterministic scoring even when semantic analysis is cached.
     result = validate_response(response, job)
+    if settings.ollama_retrieval and retrieve_is_partial(job) and result["status"] == "Apply":
+        result["status"] = "Review"
+        result["reason"] = "Retrieved resume evidence is partial; confirm fit before applying."
     print(f"  Result: {result['status']} ({result['score']}/100)", flush=True)
     return result
+
+
+def retrieve_is_partial(job):
+    from resume_retrieval import retrieve_profile
+
+    return retrieve_profile(load_resume_profile(), job).get("partial_profile") is True
 
 
 def _score_cloud(job: dict) -> dict:

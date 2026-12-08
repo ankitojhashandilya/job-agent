@@ -3,17 +3,42 @@
 import json
 import os
 import re
+import threading
 import time
 import urllib.request
 from urllib.error import URLError
 from urllib.parse import urlsplit
 
-from config import (
-    OLLAMA_MODEL,
-    OLLAMA_OPTIONS,
-    OLLAMA_TIMEOUT,
-    OLLAMA_URL,
-)
+from config import OLLAMA_MODEL, OLLAMA_OPTIONS, OLLAMA_TIMEOUT, OLLAMA_URL, PROJECT_DIR
+
+_metrics_lock = threading.Lock()
+
+
+def _record_metrics(result):
+    """Only timings/counts, never prompts, profile values, or generated text."""
+    fields = (
+        "total_duration",
+        "load_duration",
+        "prompt_eval_count",
+        "prompt_eval_duration",
+        "eval_count",
+        "eval_duration",
+    )
+    metrics = {key: result[key] for key in fields if isinstance(result.get(key), (int, float))}
+    if not metrics:
+        return
+    for field in ("total_duration", "load_duration", "prompt_eval_duration", "eval_duration"):
+        if field in metrics:
+            metrics[field.replace("_duration", "_seconds")] = round(metrics.pop(field) / 1e9, 3)
+    print("  Ollama timing: " + json.dumps(metrics), flush=True)
+    try:
+        with _metrics_lock:
+            with (PROJECT_DIR / "logs" / "ollama_metrics.jsonl").open(
+                "a", encoding="utf-8"
+            ) as file:
+                file.write(json.dumps({"at": time.time(), "model": OLLAMA_MODEL, **metrics}) + "\n")
+    except OSError:
+        pass
 
 
 def _clean_keys(obj):
@@ -83,6 +108,8 @@ def _parse_json_response(text: str) -> dict:
 def generate_json(
     prompt: str,
     retries: int = 3,
+    *,
+    schema: dict | None = None,
 ) -> dict:
     """
     Sends prompt to Ollama and returns parsed JSON.
@@ -93,7 +120,7 @@ def generate_json(
         "prompt": prompt,
         "stream": False,
         "think": False,
-        "format": "json",
+        "format": schema if schema is not None else "json",
         "options": OLLAMA_OPTIONS,
         "keep_alive": "30m",
     }
@@ -123,6 +150,12 @@ def generate_json(
                 timeout=OLLAMA_TIMEOUT,
             ) as response:
                 result = json.loads(response.read().decode("utf-8"))
+
+            _record_metrics(result)
+            if result.get("done_reason") == "length":
+                raise ValueError(
+                    "Ollama output reached its token limit; incomplete analysis rejected."
+                )
 
             raw_response = (
                 (result.get("message") or {}).get("content", "")

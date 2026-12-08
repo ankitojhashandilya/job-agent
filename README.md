@@ -24,6 +24,34 @@ Job-agent searches for matching roles, evaluates them against your resume and pr
 
 ## Faster discovery and OpenAI rollout
 
+### Local Ollama efficiency
+
+Ollama needs no paid API credit. Local retrieval is enabled by default for
+resume profiles larger than 6,000 characters: a deterministic BM25-style
+keyword retriever selects up to eight source excerpts with a 4,500-character
+evidence budget, while retaining skills and core metadata. Short profiles stay
+intact. Job descriptions stay intact. This avoids a second embedding model or
+vector database competing for memory with Qwen. Large core metadata can exceed
+the evidence budget; it is not silently truncated.
+
+Partial resume excerpts cannot prove a missing skill. The prompt states that
+limitation and any resulting `Apply` recommendation becomes `Review`. The
+complete profile hash invalidates cached analysis when even an unselected
+section changes. Set `JOB_AGENT_OLLAMA_RETRIEVAL=false` to restore full-profile
+prompts. Existing exact analysis caches remain usable for unchanged prompts.
+
+Ollama receives the expected JSON schema to constrain output, and token-limit
+responses are rejected instead of cached as complete. Each model response logs
+load time, input/output token counts and inference time in ignored
+`logs/ollama_metrics.jsonl`; prompts and candidate values are excluded. This
+helps distinguish cold model loading from prompt processing and generation.
+Keep one local analysis worker; parallel requests to the same local model can
+compete for memory. `JOB_AGENT_QUEUED_DISCOVERY=true` lets the browser continue
+reading descriptions while that worker analyzes earlier jobs, with durable
+checkpoints. Set it to false to return to the sequential discovery workflow.
+
+### Provider selection
+
 Existing installations keep their Ollama workflow until explicitly switched.
 The new discovery mode separates description reading from analysis: the browser
 reads on its own thread while a bounded pool analyzes completed descriptions.
