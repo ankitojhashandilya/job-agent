@@ -28,8 +28,11 @@ applications.export.json
 application_runs.json
 application_metrics.json
 discovery_cache.sqlite3*
+discovery_state.sqlite3*
+discovery_status.json
 job_results*.tmp
 job_history.json.*.tmp
+job_history.json.lock
 
 # Test runtime artifacts
 .test-runtime*/
@@ -46,6 +49,7 @@ build_resume_pdfs.py
 # Local secrets
 .env
 .env.*
+!.env.example
 google_service_account.json
 
 # Backups

@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from config import JOB_RESULTS_CSV, JOB_RESULTS_JSON
+from config import JOB_RESULTS_CSV, JOB_RESULTS_JSON, settings
 from core.persistence import write_text_atomic
 from discovery_cache import discovery_lock
 from job_history import update_job_history
@@ -47,9 +47,27 @@ def run_discovery(
     keywords: list[str] | None = None,
     location: str | None = None,
     limit: int | None = None,
+    goal: str | None = None,
 ) -> list[dict]:
     """Run one resumable discovery at a time against the local exports."""
     with discovery_lock():
+        if settings.queued_discovery or goal:
+            from queued_discovery import run_queued_discovery
+
+            registry = SourceRegistry().discover(package="sources")
+            manager = SourceManager(registry)
+            return run_queued_discovery(
+                keywords=keywords,
+                location=location,
+                limit=limit,
+                engine=DiscoveryEngine(manager),
+                manager=manager,
+                json_path=JOB_RESULTS_JSON,
+                csv_path=JOB_RESULTS_CSV,
+                persist=_persist,
+                history_writer=update_job_history,
+                goal=goal,
+            )
         return _run_discovery(keywords, location, limit)
 
 
@@ -216,7 +234,22 @@ def _persist(results: list[dict]) -> None:
 
 
 def main() -> None:
-    run_discovery()
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Discover and rank jobs without submitting applications"
+    )
+    parser.add_argument("--goal", help="Optional natural-language search goal")
+    parser.add_argument("--keyword", action="append", dest="keywords")
+    parser.add_argument("--location")
+    parser.add_argument("--limit", type=int)
+    parser.add_argument("--queued", action="store_true", help="Use resumable background analysis")
+    args = parser.parse_args()
+    if args.limit is not None and args.limit < 0:
+        parser.error("--limit must be zero or greater")
+    if args.queued:
+        settings.queued_discovery = True
+    run_discovery(keywords=args.keywords, location=args.location, limit=args.limit, goal=args.goal)
 
 
 if __name__ == "__main__":

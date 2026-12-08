@@ -22,15 +22,24 @@ from pathlib import Path
 
 PROJECT_DIR = Path(__file__).resolve().parent
 
+# A project's explicitly configured API credential takes precedence over an
+# unrelated inherited OPENAI_API_KEY. Other settings keep normal env precedence.
+try:
+    from dotenv import dotenv_values
+
+    _project_env = dotenv_values(PROJECT_DIR / ".env")
+except ImportError:
+    _project_env = {}
+
 
 def _env_str(name: str, default: str) -> str:
     """Return the env var value or a default."""
-    return os.environ.get(name, default)
+    return os.environ.get(name, _project_env.get(name) or default)
 
 
 def _env_bool(name: str, default: bool) -> bool:
     """Parse a boolean environment variable."""
-    value = os.environ.get(name)
+    value = os.environ.get(name, _project_env.get(name))
     if value is None:
         return default
     return value.strip().lower() in {"1", "true", "yes", "on"}
@@ -38,7 +47,7 @@ def _env_bool(name: str, default: bool) -> bool:
 
 def _env_int(name: str, default: int) -> int:
     """Parse an integer environment variable."""
-    value = os.environ.get(name)
+    value = os.environ.get(name, _project_env.get(name))
     if value is None or not value.strip():
         return default
     try:
@@ -120,6 +129,23 @@ class Settings:
     )
     ollama_timeout: int = 180
     ollama_retries: int = 3
+
+    # Provider selection is explicit. Existing installations retain Ollama.
+    llm_provider: str = "ollama"
+    openai_api_key: str = field(default="", repr=False)
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_model: str = "gpt-6-luna"
+    openai_review_model: str = "gpt-6.2-sol"
+    openai_timeout: int = 90
+    openai_retries: int = 3
+    openai_max_output_tokens: int = 2400
+    openai_max_requests: int = 75
+    openai_max_reserved_tokens: int = 1_000_000
+    analysis_workers: int = 3
+    queued_discovery: bool = False
+    review_top_n: int = 0
+    greenhouse_boards: list[str] = field(default_factory=list)
+    lever_sites: list[str] = field(default_factory=list)
 
     # LinkedIn search defaults
     search_keywords: list[str] = field(
@@ -255,6 +281,29 @@ class Settings:
             ollama_url=_env_str("OLLAMA_URL", "http://localhost:11434/api/generate"),
             ollama_model=_env_str("OLLAMA_MODEL", "qwen3:8b"),
             ollama_timeout=_env_int("OLLAMA_TIMEOUT", 180),
+            llm_provider=_env_str("JOB_AGENT_LLM_PROVIDER", "ollama").strip().lower(),
+            openai_api_key=_project_env.get("OPENAI_API_KEY") or _env_str("OPENAI_API_KEY", ""),
+            openai_base_url=_env_str("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+            openai_model=_env_str("JOB_AGENT_OPENAI_MODEL", "gpt-6-luna"),
+            openai_review_model=_env_str("JOB_AGENT_OPENAI_REVIEW_MODEL", "gpt-6.2-sol"),
+            openai_timeout=max(1, _env_int("JOB_AGENT_OPENAI_TIMEOUT", 90)),
+            openai_retries=max(1, min(5, _env_int("JOB_AGENT_OPENAI_RETRIES", 3))),
+            openai_max_output_tokens=max(512, _env_int("JOB_AGENT_OPENAI_MAX_OUTPUT_TOKENS", 2400)),
+            openai_max_requests=max(1, _env_int("JOB_AGENT_OPENAI_MAX_REQUESTS", 75)),
+            openai_max_reserved_tokens=max(
+                4096, _env_int("JOB_AGENT_OPENAI_TOKEN_BUDGET", 1_000_000)
+            ),
+            analysis_workers=max(1, min(8, _env_int("JOB_AGENT_ANALYSIS_WORKERS", 3))),
+            queued_discovery=_env_bool("JOB_AGENT_QUEUED_DISCOVERY", False),
+            review_top_n=max(0, min(20, _env_int("JOB_AGENT_REVIEW_TOP_N", 0))),
+            greenhouse_boards=[
+                x.strip()
+                for x in _env_str("JOB_AGENT_GREENHOUSE_BOARDS", "").split(",")
+                if x.strip()
+            ],
+            lever_sites=[
+                x.strip() for x in _env_str("JOB_AGENT_LEVER_SITES", "").split(",") if x.strip()
+            ],
             search_location=_env_str("JOB_AGENT_SEARCH_LOCATION", "India"),
             job_limit=_env_int("JOB_AGENT_JOB_LIMIT", 25),
             apply_score=_env_int("JOB_AGENT_APPLY_SCORE", 75),

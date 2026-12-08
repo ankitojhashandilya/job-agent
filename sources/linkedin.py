@@ -11,6 +11,7 @@ API and pipeline continue working unchanged.
 
 from __future__ import annotations
 
+import math
 import re
 import time
 from typing import Any
@@ -37,14 +38,21 @@ def clean_url(url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
 
 
-def build_search_url(keyword: str, location: str | None = None) -> str:
+def build_search_url(keyword: str, location: str | None = None, filters: dict | None = None) -> str:
     """Build a LinkedIn search URL using an explicit location when supplied."""
     search_location = location or SEARCH_LOCATION
-    return (
+    url = (
         "https://www.linkedin.com/jobs/search/"
         f"?keywords={quote_plus(keyword)}"
         f"&location={quote_plus(search_location)}"
     )
+    if filters:
+        if filters.get("remote_only"):
+            url += "&f_WT=2"
+        hours = filters.get("posted_within_hours")
+        if isinstance(hours, int) and 0 < hours <= 720:
+            url += f"&f_TPR=r{hours * 3600}"
+    return url
 
 
 def first_text(page, selectors: list[str]) -> str:
@@ -112,9 +120,10 @@ def collect_search_results(
     keyword: str,
     limit: int,
     location: str | None = None,
+    filters: dict | None = None,
 ) -> list[dict]:
     page.goto(
-        build_search_url(keyword, location),
+        build_search_url(keyword, location, filters),
         wait_until="domcontentloaded",
         timeout=60000,
     )
@@ -133,20 +142,26 @@ def collect_all_search_results(
     limit: int,
     keywords: list[str] | None = None,
     location: str | None = None,
+    filters: dict | None = None,
 ) -> list[dict]:
     seen_urls = set()
     all_jobs = []
 
-    for keyword in keywords or SEARCH_KEYWORDS:
+    terms = list(dict.fromkeys(keywords if keywords is not None else SEARCH_KEYWORDS))
+    if not terms or limit <= 0:
+        return []
+    for index, keyword in enumerate(terms):
         remaining = limit - len(all_jobs)
         if remaining <= 0:
             break
 
+        extra = {"filters": filters} if filters else {}
         keyword_jobs = collect_search_results(
             page,
             keyword,
-            remaining,
+            math.ceil(remaining / (len(terms) - index)),
             location,
+            **extra,
         )
 
         print(f"Found {len(keyword_jobs)} raw jobs for keyword: {keyword}")
@@ -307,6 +322,8 @@ class LinkedInSource(JobSource):
         jobs: list[Job] = []
         cache = DiscoveryCache()
         on_job = kwargs.get("on_job")
+        summary_filter = kwargs.get("summary_filter")
+        should_stop = kwargs.get("should_stop")
 
         with sync_playwright() as playwright:
             context = launch_linkedin_context(playwright)
@@ -320,11 +337,21 @@ class LinkedInSource(JobSource):
                     limit,
                     keywords=keywords,
                     location=location,
+                    **({"filters": kwargs["filters"]} if kwargs.get("filters") else {}),
                 )
 
                 print(f"Found {len(summaries)} jobs.")
 
+                eligible_summaries = 0
                 for index, summary in enumerate(summaries, start=1):
+                    if should_stop and should_stop():
+                        break
+                    if summary_filter:
+                        reason = summary_filter(summary)
+                        if reason:
+                            print(f"  Skipped {summary['title']}: {reason}")
+                            continue
+                    eligible_summaries += 1
                     print(f"[{index}/{len(summaries)}] Reading {summary['title']}...")
 
                     try:
@@ -345,7 +372,7 @@ class LinkedInSource(JobSource):
                 except Error:
                     pass
 
-        if summaries and not jobs:
+        if eligible_summaries and not jobs:
             raise RuntimeError("Search found jobs but every detail page failed to load.")
         return jobs
 

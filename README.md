@@ -2,7 +2,7 @@
 
 Automated LinkedIn job discovery, LLM-powered scoring, and browser-based application tool for data engineering roles.
 
-Job-agent searches LinkedIn for matching roles, evaluates each job against your resume and preferences using a local LLM (Ollama), and can partially automate the application process — all while keeping you in control before final submission.
+Job-agent searches for matching roles, evaluates them against your resume and preferences using Ollama or OpenAI, and prepares supported application forms for your review.
 
 ---
 
@@ -10,7 +10,7 @@ Job-agent searches LinkedIn for matching roles, evaluates each job against your 
 
 - **Resume parsing** — extracts skills, domains, years of experience, and leadership signals from a PDF resume
 - **Multi-keyword LinkedIn search** — searches across multiple job titles and deduplicates results
-- **LLM-powered scoring** — evaluates jobs across six weighted dimensions using a local LLM (Qwen via Ollama):
+- **LLM-powered scoring** — evaluates jobs across six weighted dimensions using Ollama or OpenAI:
   - Technical fit (35%)
   - Seniority match (25%)
   - Leadership & architecture (15%)
@@ -21,6 +21,115 @@ Job-agent searches LinkedIn for matching roles, evaluates each job against your 
 - **Browser-based application automation** — navigates LinkedIn Easy Apply and external ATS forms, fills candidate fields, uploads your resume, and stops before final submit
 - **Job history tracking** — remembers which jobs have been seen, scored, or applied to across runs
 - **Persistent browser session** — LinkedIn login persists between runs via a local Chromium profile
+
+## Faster discovery and OpenAI rollout
+
+Existing installations keep their Ollama workflow until explicitly switched.
+The new discovery mode separates description reading from analysis: the browser
+reads on its own thread while a bounded pool analyzes completed descriptions.
+Only one writer updates results. OpenAI defaults to three analysis workers;
+Ollama uses one to avoid overloading a local model. Keyword and source budgets
+share the overall job limit so the first search cannot consume every result.
+
+Install the additional dependencies in the **job-agent** virtual environment:
+
+```powershell
+.\venv\Scripts\python.exe -m pip install openai python-dotenv requests
+```
+
+Put `OPENAI_API_KEY=...` in this project's ignored `.env`; never paste a key into
+job text, source files, or chat. A project-local key takes precedence over an
+inherited key. Validate and activate with:
+
+```powershell
+.\venv\Scripts\python.exe .\openai_check.py --activate
+```
+
+The check sends only fictional connection-test data. It enables OpenAI and the
+queue **only after success**, preserving other `.env` settings. It checks the
+bulk model; enabling a different review model also requires access to that model.
+New job-agent processes launched by AI Assistant read this same configuration.
+Normal environment variables override `.env` settings except the project key.
+Once enabled, job text and the parsed resume/preferences are sent to OpenAI for
+analysis with `store=false`. Existing application-form values remain local.
+
+Defaults use `gpt-6-luna` for bulk analysis and `gpt-6.2-sol` for optional
+shortlist review. See [.env.example](.env.example) for model, concurrency, timeout,
+retry and budget settings. `JOB_AGENT_REVIEW_TOP_N=5` enables one stronger-model
+review of the top five jobs; the default is zero. Review may reorder a shortlist
+or request human review, but cannot promote eligibility or alter numeric scores.
+An unavailable review preserves the completed bulk results.
+
+```powershell
+# Existing UI buttons still work. A search goal is also available from the CLI:
+.\venv\Scripts\python.exe .\discovery.py --goal "Find remote data engineer jobs in India from the last 24 hours" --limit 10
+# Test the resumable pipeline with your current provider:
+.\venv\Scripts\python.exe .\discovery.py --queued --limit 5
+# Inspect durable progress and recorded API usage:
+.\venv\Scripts\python.exe .\discovery_status.py
+```
+
+Search plans are bounded and cached. Explicit remote and age filters are passed
+to LinkedIn; invented locations and arbitrary URLs are rejected. Cloud scoring
+requires short evidence quotes from the posting and resume. Unsupported matches
+become unknown. Mandatory unknowns, location uncertainty and seniority
+uncertainty cannot become `Apply`. Scores still use the existing six dimensions
+and output fields, so exports and the application selector remain compatible.
+
+Runs save per-job states in ignored `discovery_state.sqlite3` and progress in
+`discovery_status.json`. Rerunning the same search within six hours resumes an
+interrupted or partial run and skips completed analyses. Descriptions have a
+six-hour cache and analyses a seven-day cache keyed by profile, prompt, model,
+schema and job content. Changing those inputs invalidates the analysis.
+Partial runs retain earlier exports alongside new successes; the durable
+history preserves application progress on rediscovery.
+
+API budgets default to 75 requests and 1,000,000 **conservatively reserved text
+tokens per run**, including retries. Reservations are saved before each request
+and retained on resume; this is a usage guard, not an exact currency limit.
+Actual input, output and cached tokens are reported separately. Rate and server
+failures get bounded retries. Authentication, model-access and exhausted-quota
+errors stop further work, retaining pending descriptions. After fixing the
+cause, rerun; increase a depleted run budget explicitly when needed. There is
+no automatic provider fallback that could silently change scoring.
+
+To roll back, set `JOB_AGENT_LLM_PROVIDER=ollama` and
+`JOB_AGENT_QUEUED_DISCOVERY=false` in local `.env` (and remove conflicting process
+environment overrides). Existing caches, browser sessions and history stay usable.
+
+### Optional company feeds and explicit feedback
+
+`JOB_AGENT_GREENHOUSE_BOARDS` and `JOB_AGENT_LEVER_SITES` accept comma-separated
+company board slugs. Empty lists disable these sources. Each uses a cached,
+read-only public feed to fetch full descriptions without browser navigation;
+only configured companies are searched. Lever's global endpoint is supported.
+Greenhouse does not expose a publication date in this feed, so its update time
+is never presented as a posting date; unknown dates cannot prove a last-24-hours
+match. These discovery feeds do not add application support for other ATSs.
+
+Record a preference for an exact posting locally:
+
+```powershell
+.\venv\Scripts\python.exe .\discovery_status.py feedback --url "https://example.com/jobs/123" --decision shortlist --reason "Prefer this role"
+```
+
+Use `reject` to exclude that posting or `reset` to remove feedback. Shortlisting
+changes ordering, never scores or submission permissions. Broader exclusions
+are opt-in under `discovery_filters` in local `candidate_profile.json`, e.g.
+`{"excluded_title_terms":["intern"],"excluded_companies":["Example"],"remote_only":true}`.
+Unknown location details pass through for review rather than being guessed.
+
+For the local AI Assistant dashboard integration:
+
+```powershell
+.\venv\Scripts\python.exe .\scripts\update_ai_assistant_discovery.py --project C:/AI/Projects/ai-assistant
+```
+
+The guarded installer backs up the two supported files and leaves existing
+commands intact. Restart AI Assistant to load progress and provider details.
+The direct command `discover jobs: Find remote data engineer jobs in India`
+passes a goal to job-agent's selected provider. The separate general-purpose
+AI Assistant **Plan** action retains its own model configuration.
 
 ## Application Automation Contract
 
@@ -57,7 +166,7 @@ Sign in manually once using the persistent local browser profile:
 ```
 
 The agent never creates an account, enters credentials, handles MFA/CAPTCHA,
-or uses Ollama to make identity or submission decisions. If a new account is
+or uses a model to make identity or submission decisions. If a new account is
 needed, create it yourself in the visible browser and complete email
 verification before rerunning the agent. To generate a password for your own
 password manager without saving it in this project:
@@ -79,7 +188,7 @@ exact confirmation phrase at its final control:
 .\venv\Scripts\python.exe .\apply_top_jobs.py --confirm-submit
 ```
 
-Ollama is used for job-fit analysis and may summarize unfamiliar questions for
+The selected model is used for job-fit analysis and may summarize unfamiliar questions for
 human review. Deterministic code—not the model—controls ATS support, field
 mapping, authentication walls, validation checks, passwords, and submission.
 

@@ -15,9 +15,11 @@ from config import (
     RESUME_PROFILE_PATH,
     REVIEW_SCORE,
     SCORING_WEIGHTS,
+    settings,
 )
 from discovery_cache import DiscoveryCache
-from ollama_client import generate_json
+from llm_client import generate_json, provider_identity
+from matching import ANALYSIS_SCHEMA, cloud_input, validate_analysis, weighted_technical_score
 from prompts import SCORING_PROMPT
 
 
@@ -170,6 +172,8 @@ def validate_response(
 def score_job(
     job: dict,
 ) -> dict:
+    if settings.llm_provider == "openai":
+        return _score_cloud(job)
     prompt = build_prompt(job)
     cache = DiscoveryCache()
     key = hashlib.sha256(
@@ -197,6 +201,54 @@ def score_job(
         print(f"  Analysis completed in {time.monotonic() - started:.1f}s")
     # Recompute deterministic scoring even when semantic analysis is cached.
     result = validate_response(response, job)
+    print(f"  Result: {result['status']} ({result['score']}/100)", flush=True)
+    return result
+
+
+def _score_cloud(job: dict) -> dict:
+    resume = load_resume_profile()
+    prefix, prompt = cloud_input(job, resume, load_candidate_profile())
+    identity = provider_identity()
+    key = hashlib.sha256(
+        json.dumps([prefix, prompt, identity, ANALYSIS_SCHEMA], sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    cache = DiscoveryCache()
+    response = cache.get("analysis-openai-v1", key, 7 * 24 * 3600)
+    if response is None:
+        print(f"  Analyzing fit with {settings.openai_model}: {job.get('title', '')}", flush=True)
+        response = generate_json(
+            prompt, prefix=prefix, schema=ANALYSIS_SCHEMA, schema_name="job_fit"
+        )
+        # Validate before writing a cloud response to the cache.
+        validated = validate_analysis(response, job, resume)
+        cache.put("analysis-openai-v1", key, response)
+    else:
+        print(f"  Reusing saved OpenAI analysis: {job.get('title', '')}")
+        validated = validate_analysis(response, job, resume)
+    result = validate_response(validated, job)
+    result["subscores"]["technical_fit"] = weighted_technical_score(
+        validated["requirements"], SCORING_WEIGHTS["technical_fit"]
+    )
+    result["score"] = sum(result["subscores"].values())
+    result["status"] = determine_status(result["score"])
+    # Incomplete/contradictory evidence can never become an automatic Apply.
+    if result["status"] == "Apply" and (
+        validated["needs_review"]
+        or validated["location_alignment"] != "matches"
+        or validated["seniority_alignment"] in {"weak", "unknown"}
+        or any(
+            x["importance"] == "required" and x["assessment"] != "matched"
+            for x in validated["requirements"]
+        )
+    ):
+        result["status"] = "Review"
+    result.update(
+        {
+            "analysis": validated,
+            "scoring_provider": "openai",
+            "scoring_model": settings.openai_model,
+        }
+    )
     print(f"  Result: {result['status']} ({result['score']}/100)", flush=True)
     return result
 

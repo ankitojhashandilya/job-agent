@@ -10,20 +10,41 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from ollama_client import generate_json
-
+from llm_client import generate_json
 
 _SAFE_CANDIDATE_KEYS = frozenset(
     {
-        "first_name", "last_name", "full_name", "email", "phone", "city",
-        "country", "current_company", "current_title", "years_of_experience",
-        "notice_period", "linkedin_url", "github_url", "portfolio_url",
+        "first_name",
+        "last_name",
+        "full_name",
+        "email",
+        "phone",
+        "city",
+        "country",
+        "current_company",
+        "current_title",
+        "years_of_experience",
+        "notice_period",
+        "linkedin_url",
+        "github_url",
+        "portfolio_url",
     }
 )
 _SENSITIVE_LABEL_TERMS = (
-    "salary", "compensation", "ctc", "gender", "race", "ethnicity",
-    "disability", "veteran", "criminal", "conviction", "citizenship",
-    "work authorization", "sponsorship", "relocate",
+    "salary",
+    "compensation",
+    "ctc",
+    "gender",
+    "race",
+    "ethnicity",
+    "disability",
+    "veteran",
+    "criminal",
+    "conviction",
+    "citizenship",
+    "work authorization",
+    "sponsorship",
+    "relocate",
 )
 
 
@@ -40,7 +61,8 @@ class OllamaLayoutFallback:
             return None
 
         allowed_keys = sorted(
-            key for key, value in candidate.items()
+            key
+            for key, value in candidate.items()
             if key in _SAFE_CANDIDATE_KEYS and str(value).strip()
         )
         if not allowed_keys:
@@ -54,7 +76,20 @@ class OllamaLayoutFallback:
             f"Label: {label!r}\nAllowed keys: {allowed_keys!r}"
         )
         try:
-            response = generate_json(prompt)
+            response = generate_json(
+                prompt,
+                schema={
+                    "type": "object",
+                    "properties": {
+                        "candidate_key": {
+                            "anyOf": [{"type": "string", "enum": allowed_keys}, {"type": "null"}]
+                        }
+                    },
+                    "required": ["candidate_key"],
+                    "additionalProperties": False,
+                },
+                schema_name="field_mapping",
+            )
         except Exception:
             return None
         key = response.get("candidate_key") if isinstance(response, dict) else None

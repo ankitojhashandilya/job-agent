@@ -1,4 +1,4 @@
-﻿"""Discovery orchestration across multiple job sources.
+"""Discovery orchestration across multiple job sources.
 
 The :class:`SourceManager` is the runtime entry point used by discovery
 (such as the future ``discovery.py`` orchestator step). It loads plugins,
@@ -13,6 +13,7 @@ and cache collaborators.
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any
 
 from core.models import Job
@@ -56,6 +57,7 @@ class SourceManager:
         keywords: list[str] | str | None = None,
         location: str | None = None,
         limit: int | None = None,
+        balanced_limits: bool = False,
         **kwargs: Any,
     ) -> list[Job]:
         """Search every active source and return de-duplicated canonical jobs.
@@ -74,16 +76,28 @@ class SourceManager:
             "location": location,
             "limit": limit,
             **kwargs,
-}
+        }
         collected: list[Job] = []
         self.last_errors = {}
         sources = self.registry.active_sources()
 
         self._logger.info("searching %d source(s)", len(sources))
 
-        for source in sources:
+        for index, source in enumerate(sources):
+            if kwargs.get("should_stop") and kwargs["should_stop"]():
+                break
             try:
-                results = self._run_source(source, query)
+                source_query = dict(query)
+                if balanced_limits and limit is not None:
+                    remaining = max(0, limit - len({job.stable_key for job in collected}))
+                    if not remaining:
+                        break
+                    source_query["limit"] = math.ceil(remaining / (len(sources) - index))
+                results = self._run_source(source, source_query)
+                if getattr(source, "last_errors", None):
+                    self.last_errors[source.name] = (
+                        "Some configured company feeds were unavailable."
+                    )
             except Exception as error:  # noqa: BLE001 - one source must not kill all
                 self.last_errors[source.name] = str(error)
                 self._logger.warning(
