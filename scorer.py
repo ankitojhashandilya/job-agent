@@ -200,7 +200,7 @@ def score_job(
     key = hashlib.sha256(
         json.dumps([prompt, OLLAMA_MODEL, OLLAMA_OPTIONS], sort_keys=True).encode("utf-8")
     ).hexdigest()
-    response = cache.get("analysis-v1", key, 7 * 24 * 3600)
+    response = cache.get("analysis-v1", key, None)
     if response is not None:
         print(f"  Reusing saved analysis: {job.get('title', '')}")
     else:
@@ -243,7 +243,7 @@ def _score_cloud(job: dict) -> dict:
         json.dumps([prefix, prompt, identity, ANALYSIS_SCHEMA], sort_keys=True).encode("utf-8")
     ).hexdigest()
     cache = DiscoveryCache()
-    response = cache.get("analysis-openai-v1", key, 7 * 24 * 3600)
+    response = cache.get("analysis-openai-v1", key, None)
     if response is None:
         print(f"  Analyzing fit with {settings.openai_model}: {job.get('title', '')}", flush=True)
         response = generate_json(

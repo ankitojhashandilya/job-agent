@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from config import APPLICATION_RUNS_JSON, PROJECT_DIR
+from core.persistence import file_lock, write_text_atomic
 
 METRICS_PATH = PROJECT_DIR / "application_metrics.json"
 
@@ -24,9 +25,10 @@ def append_run(run: dict[str, Any], path: Path = APPLICATION_RUNS_JSON) -> dict[
     """Append one diagnostic run without storing candidate answers."""
     record = dict(run)
     record.setdefault("recorded_at", datetime.now().isoformat(timespec="seconds"))
-    runs = load_runs(path)
-    runs.append(record)
-    path.write_text(json.dumps(runs, indent=2), encoding="utf-8")
+    with file_lock(path.with_suffix(path.suffix + ".lock")):
+        runs = load_runs(path)
+        runs.append(record)
+        write_text_atomic(path, json.dumps(runs, indent=2))
     return record
 
 

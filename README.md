@@ -24,6 +24,46 @@ Job-agent searches for matching roles, evaluates them against your resume and pr
 
 ## Faster discovery and OpenAI rollout
 
+### Persistent memory and application experience
+
+Discovered LinkedIn summaries, fetched descriptions, feed snapshots and valid
+analyses are archived locally as content versions in `discovery_cache.sqlite3`.
+An unchanged analysis input reuses the saved response indefinitely; numeric
+scores are still recomputed with the current rules. A changed description,
+resume/profile, prompt, model or model options gets a different analysis key.
+Description/feed freshness limits remain in effect: old content is retained
+for history, while discovery refreshes stale sources. Application preparation
+always observes the live page. Search pages are not replayed as if still current.
+
+The production browser agent also records outcomes for known field fills and
+selections in ignored `agent_experience.sqlite3`. Its memory stores hashed
+site/form/field patterns and strategy outcomes, never candidate answers or
+reusable credentials. Verified successes promote a strategy; failed strategies
+move behind alternatives. Available strategies are direct execution, a short
+wait, and scrolling the known field into view. Every preparation is followed
+by fresh observation, planning and safety checks. Retries remain bounded.
+This is experience-based recovery, not model fine-tuning or a guarantee that
+every failure is recoverable. Unknown answers, validation conflicts, login,
+CAPTCHA and final submission still use the existing human-review rules.
+Successful actions do not create new field mappings or invented answers.
+
+Application-run records now use a lock and atomic replacement so concurrent
+writes retain every attempt. Existing application eligibility and retry rules
+are preserved; learning does not schedule unattended applications or reapply
+to completed jobs. Older attempts remain diagnostic history; they cannot prove
+which recovery worked if that evidence was never recorded.
+
+```powershell
+.\venv\Scripts\python.exe .\agent_memory.py
+```
+
+This imports remaining legacy cache entries into the version archive and shows
+saved-version/reuse counts and recovery outcomes, without making model calls
+or changing job-result exports. The AI Assistant direct command `agent_memory.py`
+runs this report too. Previously overwritten data cannot be reconstructed;
+existing discovery run checkpoints remain available in `discovery_state.sqlite3`.
+Memory stays local and is ignored by Git; no automatic archive deletion is performed.
+
 ### Local Ollama efficiency
 
 Ollama needs no paid API credit. Local retrieval is enabled by default for
@@ -107,7 +147,7 @@ and output fields, so exports and the application selector remain compatible.
 Runs save per-job states in ignored `discovery_state.sqlite3` and progress in
 `discovery_status.json`. Rerunning the same search within six hours resumes an
 interrupted or partial run and skips completed analyses. Descriptions have a
-six-hour cache and analyses a seven-day cache keyed by profile, prompt, model,
+six-hour cache and analyses a permanent exact-input archive keyed by profile, prompt, model,
 schema and job content. Changing those inputs invalidates the analysis.
 Partial runs retain earlier exports alongside new successes; the durable
 history preserves application progress on rediscovery.
@@ -650,7 +690,7 @@ once, omit duplicated raw metadata, and request concise JSON. Raw model output
 is hidden unless `JOB_AGENT_DEBUG_LLM=true`.
 
 Descriptions are cached locally for six hours in the ignored
-`discovery_cache.sqlite3`; semantic analyses are cached for seven days. Changes
+`discovery_cache.sqlite3`; semantic analyses are saved for exact-input reuse without expiry. Changes
 to the description, candidate profile, model, prompt, or sampling options cause
 a fresh analysis. Scores are recalculated from cached analysis using the current
 scorecard. Each completed score is saved immediately, and interrupted writes do

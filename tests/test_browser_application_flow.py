@@ -335,7 +335,8 @@ def test_transient_detachment_recovers_with_a_fresh_observation(page, monkeypatc
     monkeypatch.setattr(Executor, "execute", execute)
     result = run_agent(page, TaskInfo("", {"email": "ada@example.test"}))
     assert result.status == "REVIEW_READY_CANDIDATE", result.reason
-    assert len(attempts) == 2
+    assert attempts.count(BrowserAction.FILL_FIELD) == 2
+    assert attempts.count(BrowserAction.WAIT) == 1
     assert result.timeline[0].result == "failed"
 
 
@@ -347,7 +348,9 @@ def test_unchanged_form_stops_after_bounded_retries(page):
     )
     result = run_agent(page, TaskInfo("", {"email": "ada@example.test"}))
     assert result.status == "FAILED"
-    assert result.iterations == 3
+    # Three real field attempts, plus bounded wait/scroll preparation passes.
+    assert result.iterations <= 5
+    assert sum(item.action == "fill_field" for item in result.timeline) == 3
     assert "No observable progress" in result.reason
 
 

@@ -14,6 +14,7 @@ from playwright.sync_api import Page
 
 from agent.ats import ATSCapability, ATSPlatform, assess_ats
 from agent.execute import BrowserAction, BrowserCommand, ExecutionResult, Executor
+from agent.experience import Experience, action_key, outcome
 from agent.layout_fallback import OllamaLayoutFallback
 from agent.observe import observe_page
 from agent.planner import RuleBasedPlanner
@@ -127,6 +128,9 @@ def run_agent(
     timeline: list[ActionRecord] = []
     submission_confirmation_used = False
     stalled_actions = 0
+    experience = Experience()
+    recovery_tried = {}
+    prepared = None
 
     def finish(**kwargs) -> AgentResult:
         kwargs.setdefault("active_page", active_page)
@@ -331,6 +335,56 @@ def run_agent(
                     fields_filled=fields_filled,
                     timeline=timeline,
                 )
+        recovery_key = action_key(snapshot, cmd)
+        strategy = "direct"
+        if recovery_key:
+            if prepared and prepared[0] == recovery_key:
+                strategy = prepared[1]
+                prepared = None
+            else:
+                prepared = None
+                strategy = experience.choose(recovery_key, recovery_tried.get(recovery_key, set()))
+                if strategy is None:
+                    return finish(
+                        status="FAILED",
+                        snapshot=snapshot,
+                        iterations=iteration,
+                        reason="Safe recovery strategies exhausted; review required.",
+                        ats=ats,
+                        timeline=timeline,
+                        application_form_opened=application_form_opened,
+                        resume_uploaded=resume_uploaded,
+                        fields_filled=fields_filled,
+                    )
+                if strategy != "direct":
+                    preparation = BrowserCommand(
+                        BrowserAction.WAIT if strategy == "wait" else BrowserAction.SCROLL_TO,
+                        target=None if strategy == "wait" else cmd.target,
+                        value="0.75" if strategy == "wait" else None,
+                        timeout_ms=750 if strategy == "wait" else 3000,
+                    )
+                    if safety.check(preparation).allowed:
+                        recovery_tried.setdefault(recovery_key, set()).add(strategy)
+                        try:
+                            preparation_result = executor.execute(preparation)
+                            timeline.append(
+                                ActionRecord(
+                                    action=f"recovery_{strategy}",
+                                    target=preparation.target,
+                                    value=None,
+                                    result="ok" if preparation_result.success else "failed",
+                                    confidence=1.0,
+                                )
+                            )
+                            if preparation_result.success:
+                                prepared = (recovery_key, strategy)
+                            else:
+                                experience.record(recovery_key, strategy, "failure")
+                        except Exception:
+                            experience.record(recovery_key, strategy, "failure")
+                        # Observe, plan and check safety again after preparation.
+                        continue
+            recovery_tried.setdefault(recovery_key, set()).add(strategy)
         try:
             before_action = snapshot
             exec_result = executor.execute(cmd)
@@ -368,13 +422,24 @@ def run_agent(
             fields_filled.append(cmd.target)
 
         # ── Verify after execution ─────────────────────────────
+        observed_after = False
         try:
             snapshot = observe_page(active_page)
+            observed_after = True
             verify_status = verifier.verify(snapshot)
         except Exception:
             verify_status = VerificationStatus.UNKNOWN
 
         progressed = _progress_key(before_action) != _progress_key(snapshot)
+        if recovery_key:
+            learned_outcome = outcome(
+                before_action, snapshot, cmd, exec_result.success, observed_after
+            )
+            if verify_status == VerificationStatus.FAILED and learned_outcome == "success":
+                learned_outcome = "unknown"
+            experience.record(recovery_key, strategy, learned_outcome)
+            if learned_outcome == "success":
+                recovery_tried.pop(recovery_key, None)
         stalled_actions = 0 if progressed else stalled_actions + 1
 
         _log_iteration(iteration, snapshot, cmd, decision, exec_result, verify_status)

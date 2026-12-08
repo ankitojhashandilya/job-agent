@@ -171,6 +171,7 @@ def collect_all_search_results(
                 continue
 
             seen_urls.add(job["url"])
+            DiscoveryCache().put("discovered-summary-v1", job["url"], job)
             all_jobs.append(job)
 
             if len(all_jobs) >= limit:
