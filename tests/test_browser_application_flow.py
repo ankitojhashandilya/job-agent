@@ -41,6 +41,28 @@ def load(page, html, *, linkedin=False):
     )
 
 
+def test_accessible_external_apply_label_still_requires_permission(page):
+    load(page, """<main><h1>Engineer</h1><div class='jobs-description'>Job details</div>
+         <button aria-label='Apply to Engineer' onclick='window.clicked=true'>Apply now</button>
+         </main>""", linkedin=True)
+    result = run_agent(page)
+    assert result.status == "MANUAL_REQUIRED"
+    assert "share your profile" in result.reason
+    assert page.evaluate("window.clicked === true") is False
+
+
+def test_complete_profile_button_advances_but_final_submit_stays_blocked(page):
+    load(page, """<main><form><label>Email<input required value='ada@example.test'></label>
+         <button type='button' onclick='this.hidden=true; document.querySelector("#done").hidden=false'>
+           Complete profile</button>
+         <button id='done' type='submit' hidden onclick='window.didSubmit=true'>Submit application</button>
+         </form></main>""")
+    result = run_agent(page)
+    assert result.status == "REVIEW_READY_CANDIDATE"
+    assert page.locator("#done").is_visible()
+    assert page.evaluate("window.didSubmit === true") is False
+
+
 def test_modal_scoping_preserves_duplicate_labels_and_next_in_footer(page):
     load(
         page,

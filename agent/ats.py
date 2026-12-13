@@ -6,6 +6,7 @@ Everything else is a deliberate human handoff, never a false success.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import Enum
 from urllib.parse import urlparse
@@ -40,9 +41,13 @@ def assess_ats(snapshot: PageSnapshot) -> ATSAssessment:
     """Classify a page and say whether the agent may automate it."""
     page_type = snapshot.page_type.lower()
     if page_type == "login_required":
-        return ATSAssessment(ATSPlatform.UNKNOWN, ATSCapability.LOGIN_REQUIRED, "Login is required.")
+        return ATSAssessment(
+            ATSPlatform.UNKNOWN, ATSCapability.LOGIN_REQUIRED, "Login is required."
+        )
     if page_type == "captcha_detected":
-        return ATSAssessment(ATSPlatform.UNKNOWN, ATSCapability.CAPTCHA_DETECTED, "CAPTCHA detected.")
+        return ATSAssessment(
+            ATSPlatform.UNKNOWN, ATSCapability.CAPTCHA_DETECTED, "CAPTCHA detected."
+        )
     if page_type == "external_apply_started":
         return ATSAssessment(
             ATSPlatform.LINKEDIN,
@@ -50,7 +55,9 @@ def assess_ats(snapshot: PageSnapshot) -> ATSAssessment:
             "LinkedIn confirmed that your profile was shared; inspecting for a supported external destination.",
         )
     if page_type in {"unavailable", "redirect"}:
-        return ATSAssessment(ATSPlatform.UNKNOWN, ATSCapability.JOB_UNAVAILABLE, "Job is unavailable.")
+        return ATSAssessment(
+            ATSPlatform.UNKNOWN, ATSCapability.JOB_UNAVAILABLE, "Job is unavailable."
+        )
 
     domain = (snapshot.domain or "").lower()
     if domain.endswith("linkedin.com"):
@@ -65,7 +72,9 @@ def assess_ats(snapshot: PageSnapshot) -> ATSAssessment:
             ATSCapability.UNSUPPORTED,
             f"Unsupported ATS domain: {domain}",
         )
-    return ATSAssessment(ATSPlatform.UNKNOWN, ATSCapability.MANUAL_REQUIRED, "No ATS domain detected.")
+    return ATSAssessment(
+        ATSPlatform.UNKNOWN, ATSCapability.MANUAL_REQUIRED, "No ATS domain detected."
+    )
 
 
 def is_supported_ats_url(url: str) -> bool:
@@ -79,6 +88,15 @@ def is_supported_ats_url(url: str) -> bool:
         or host.endswith("workday.com")
         or host.endswith("greenhouse.io")
     )
+
+
+def linkedin_entry_label(text: str) -> str | None:
+    label = " ".join(text.casefold().split())
+    if re.fullmatch(r"(?:linkedin )?easy apply(?: to .+)?", label):
+        return "easy"
+    if re.fullmatch(r"apply(?: now| for this job| to this job| to .+)?", label):
+        return "external"
+    return None
 
 
 def forward_labels(platform: ATSPlatform) -> tuple[str, ...]:
@@ -97,6 +115,10 @@ def forward_labels(platform: ATSPlatform) -> tuple[str, ...]:
 
 
 __all__ = [
-    "ATSAssessment", "ATSCapability", "ATSPlatform", "assess_ats",
-    "forward_labels", "is_supported_ats_url",
+    "ATSAssessment",
+    "ATSCapability",
+    "ATSPlatform",
+    "assess_ats",
+    "forward_labels",
+    "is_supported_ats_url",
 ]

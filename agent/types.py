@@ -61,6 +61,7 @@ class Button:
     enabled: bool = True
     interactable: bool = True
     href: str = ""
+    accessible_name: str = ""
 
 
 @dataclass
@@ -167,6 +168,7 @@ class TaskInfo:
     candidate: dict[str, Any]
     must_fill: list[str] = field(default_factory=list)
     optional: list[str] = field(default_factory=list)
+    approved_answers: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

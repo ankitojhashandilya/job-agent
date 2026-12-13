@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from agent.ats import assess_ats, forward_labels, is_supported_ats_url
+from agent.assistance import question_key
+from agent.ats import assess_ats, forward_labels, is_supported_ats_url, linkedin_entry_label
 from agent.cases import ApplicationCase, route_case
 from agent.execute import BrowserAction, BrowserCommand
 from agent.layout_fallback import FieldLayoutFallback
@@ -64,9 +65,12 @@ class RuleBasedPlanner:
             # Entry routing must precede all field resolution. LinkedIn job
             # pages include global search controls, which are not application
             # fields and must never trigger the Ollama layout fallback.
-            for entry_label in ("Easy Apply", "Apply"):
+            for entry_label in ("easy", "external"):
                 for button in snapshot.buttons:
-                    if button.interactable and self._is_exact_label(button.text, entry_label):
+                    if button.interactable and entry_label in {
+                        linkedin_entry_label(button.text),
+                        linkedin_entry_label(button.accessible_name),
+                    }:
                         return BrowserCommand(BrowserAction.CLICK_BUTTON, target=button.id)
             return self._review(None, "No LinkedIn application entry control was detected.")
 
@@ -84,12 +88,13 @@ class RuleBasedPlanner:
         for field in snapshot.fields:
             if (field.value and not field.invalid) or not field.interactable:
                 continue
+            approved = self._task.approved_answers.get(question_key(field)) if self._task else None
             candidate_key = self._match_label(field.label, candidate)
-            if not candidate_key and self._layout_fallback:
+            if not candidate_key and approved is None and self._layout_fallback:
                 candidate_key = self._layout_fallback.resolve_candidate_key(field.label, candidate)
-            if not candidate_key:
+            if not candidate_key and approved is None:
                 continue
-            value = str(candidate[candidate_key]).strip()
+            value = str(approved if approved is not None else candidate[candidate_key]).strip()
             if not value:
                 continue
             if field.invalid and field.value == value:
@@ -137,6 +142,17 @@ class RuleBasedPlanner:
             return BrowserCommand(
                 BrowserAction.UPLOAD_FILE, target=upload.id, value=self._task.resume_path
             )
+
+        for button in snapshot.buttons:
+            if (
+                button.interactable
+                and button.button_type == "button"
+                and self._is_exact_label(button.text, "Complete profile")
+                and button.id == "button:complete_profile"
+            ):
+                return BrowserCommand(
+                    BrowserAction.CLICK_BUTTON, target=button.id, verified_intermediate=True
+                )
 
         # The safety layer blocks final controls before Executor can click them.
         for button in snapshot.buttons:

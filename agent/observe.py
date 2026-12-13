@@ -597,9 +597,10 @@ def _extract_buttons(page: Page, resolver: ElementResolver) -> list[Button]:
                 continue
 
             try:
+                accessible_name = element.get_attribute("aria-label") or ""
                 text = (
                     element.inner_text(timeout=300).strip()
-                    or element.get_attribute("aria-label")
+                    or accessible_name
                     or element.get_attribute("value")
                     or ""
                 )
@@ -619,7 +620,7 @@ def _extract_buttons(page: Page, resolver: ElementResolver) -> list[Button]:
             button_type = "button"
             href = ""
             try:
-                btn_type = element.get_attribute("type")
+                btn_type = element.evaluate("el => el.type || ''")
                 if btn_type == "submit":
                     button_type = "submit"
             except Exception:
@@ -650,6 +651,7 @@ def _extract_buttons(page: Page, resolver: ElementResolver) -> list[Button]:
                     id=button_id,
                     text=text,
                     button_type=button_type,
+                    accessible_name=accessible_name,
                     visible=visible,
                     enabled=enabled,
                     interactable=interactable,

@@ -48,6 +48,13 @@ def build_metrics(runs: list[dict[str, Any]]) -> dict[str, Any]:
         return {
             "eligible_applications": total,
             "review_ready": review_ready,
+            "forms_opened": sum(bool((item.get("evidence") or {}).get("application_form_opened")) for item in items),
+            "required_fields_complete": sum(
+                bool((item.get("evidence") or {}).get("application_form_opened"))
+                and (item.get("evidence") or {}).get("required_fields_completed") is True
+                for item in items
+            ),
+            "resumes_accepted": sum(bool(item.get("resume_uploaded")) for item in items),
             "login_required": states["login_required"],
             "captcha_detected": states["captcha_detected"],
             "manual_required": states["manual_required"] + states["unsupported"],

@@ -91,6 +91,8 @@ class Safety:
 
     @classmethod
     def _check_click(cls, command: BrowserCommand) -> SafetyDecision:
+        if command.verified_intermediate and command.target == "button:complete_profile":
+            return SafetyDecision(True, "Verified intermediate profile step", command)
         target = (command.target or "").lower()
         btn_text = target.replace("button:", "").replace("_", " ").strip()
 

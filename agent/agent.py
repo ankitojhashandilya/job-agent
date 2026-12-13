@@ -12,7 +12,7 @@ from collections.abc import Callable
 
 from playwright.sync_api import Page
 
-from agent.ats import ATSCapability, ATSPlatform, assess_ats
+from agent.ats import ATSCapability, ATSPlatform, assess_ats, linkedin_entry_label
 from agent.execute import BrowserAction, BrowserCommand, ExecutionResult, Executor
 from agent.experience import Experience, action_key, outcome
 from agent.layout_fallback import OllamaLayoutFallback
@@ -96,6 +96,7 @@ def run_agent(
     task: TaskInfo | None = None,
     submit_approval: Callable[[PageSnapshot, BrowserCommand], bool] | None = None,
     external_apply_approval: Callable[[PageSnapshot, BrowserCommand], bool] | None = None,
+    on_field_verified=None,
 ) -> AgentResult:
     """Run the agent loop on *page* for a single job application.
 
@@ -128,6 +129,7 @@ def run_agent(
     timeline: list[ActionRecord] = []
     submission_confirmation_used = False
     stalled_actions = 0
+    entry_waits = 0
     experience = Experience()
     recovery_tried = {}
     prepared = None
@@ -227,6 +229,15 @@ def run_agent(
             )
 
         if not decision.allowed:
+            if (
+                snapshot.page_type == "job_details"
+                and entry_waits < 2
+                and cmd.action is BrowserAction.STOP_FOR_REVIEW
+                and "No LinkedIn application entry" in (cmd.value or "")
+            ):
+                entry_waits += 1
+                time.sleep(0.75)
+                continue
             final_review_detected = "Final submission blocked" in decision.reason
             if final_review_detected and submit_approval and not submission_confirmation_used:
                 submission_confirmation_used = True
@@ -312,12 +323,29 @@ def run_agent(
             snapshot.page_type == "job_details"
             and cmd.action is BrowserAction.CLICK_BUTTON
             and any(
-                button.id == cmd.target and button.text.strip().casefold() == "apply"
+                button.id == cmd.target
+                and "external"
+                in {
+                    linkedin_entry_label(button.text),
+                    linkedin_entry_label(button.accessible_name),
+                }
+                and "easy"
+                not in {
+                    linkedin_entry_label(button.text),
+                    linkedin_entry_label(button.accessible_name),
+                }
                 for button in snapshot.buttons
             )
         )
         if is_external_linkedin_apply:
             approved = bool(external_apply_approval and external_apply_approval(snapshot, cmd))
+            if approved:
+                current = observe_page(active_page)
+                approved = current.url == snapshot.url and current.page_type == "job_details" and any(
+                    button.id == cmd.target and button.interactable
+                    and "external" in {linkedin_entry_label(button.text), linkedin_entry_label(button.accessible_name)}
+                    for button in current.buttons
+                )
             if not approved:
                 return finish(
                     status="MANUAL_REQUIRED",
@@ -440,6 +468,14 @@ def run_agent(
             experience.record(recovery_key, strategy, learned_outcome)
             if learned_outcome == "success":
                 recovery_tried.pop(recovery_key, None)
+                if on_field_verified:
+                    try:
+                        on_field_verified(before_action, snapshot, cmd)
+                    except Exception:
+                        print(
+                            "Could not save the approved answer; the application can continue.",
+                            flush=True,
+                        )
         stalled_actions = 0 if progressed else stalled_actions + 1
 
         _log_iteration(iteration, snapshot, cmd, decision, exec_result, verify_status)

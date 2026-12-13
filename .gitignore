@@ -32,6 +32,8 @@ discovery_state.sqlite3*
 discovery_status.json
 agent_experience.sqlite3*
 application_runs.json.lock
+application_help.sqlite3*
+help_screenshots/
 job_results*.tmp
 job_history.json.*.tmp
 job_history.json.lock

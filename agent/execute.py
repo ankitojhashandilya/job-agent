@@ -33,6 +33,7 @@ class BrowserCommand:
     target: str | None = None
     value: str | None = None
     timeout_ms: int = 10000
+    verified_intermediate: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.action, BrowserAction):
@@ -201,6 +202,13 @@ class Executor:
                 message=f"Button not found: {target_text}",
                 duration_ms=0,
             )
+
+        if command.verified_intermediate and not locator.evaluate(
+            "el => el.tagName === 'BUTTON' && el.type === 'button' "
+            "&& el.textContent.trim().toLowerCase() === 'complete profile'"
+        ):
+            return ExecutionResult(False, command.action.value, command.target,
+                                   "Intermediate control has changed", 0)
 
         pages_before = self._context_pages()
         previous_url = self._page.url

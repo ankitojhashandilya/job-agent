@@ -201,6 +201,18 @@ AI Assistant **Plan** action retains its own model configuration.
 
 ## Application Automation Contract
 
+In AI Assistant, **Apply Top Jobs** opens a **Needs your help** panel when an
+application needs an answer or manual intervention. Use the answer once or
+choose to remember it for the employer or future applications. The agent saves
+remembered answers locally after verifying the field accepted them. It checks
+the exact question, field type and available choices when reusing an answer.
+Reusable answers expire after 30 days. Sensitive questions are handled once.
+
+You can fix a step in the open browser and press **Resume after my changes**.
+LinkedIn profile sharing has its own per-job approval. At verified final review,
+the page remains open for up to 10 minutes so you can review and submit it yourself.
+The panel does not accept a command to submit the application.
+
 The production apply command uses one evidence-based browser-agent path. By
 default, it never clicks a final submit control; instead it hands the
 application back to you only after it reaches a verified review state. The

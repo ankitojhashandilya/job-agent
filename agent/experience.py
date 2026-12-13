@@ -57,11 +57,16 @@ def outcome(before, after, command, executed, observed):
         not field or not prior or (field.label, field.field_type) != (prior.label, prior.field_type)
     ):
         return "unknown"
+    accepted = {str(command.value).strip()}
+    if prior and command.action.value == "select_option":
+        for option in prior.options:
+            if (option.get("label") or option.get("text")) == command.value:
+                accepted.add(str(option.get("value", "")).strip())
     if (
         executed
         and field
         and not field.invalid
-        and str(field.value).strip() == str(command.value).strip()
+        and str(field.value).strip() in accepted
     ):
         return "success"
     return "failure"

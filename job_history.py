@@ -9,6 +9,7 @@ APPLICATION_PROGRESS = {
     "review_ready",
     "submitted",
     "submitted_user_confirmed",
+    "submitted_manually",
     "assessment",
     "interview",
     "rejected",

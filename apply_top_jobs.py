@@ -194,14 +194,16 @@ def is_retryable_application_record(record: dict) -> bool:
         # Historical false failures caused by LinkedIn's informational toast.
         # The form was never opened, so retrying after the verifier fix is safe.
         return True
-    if status == "manual_required" and "No recognized safe action is available on this page." in notes:
+    if (
+        status == "manual_required"
+        and "No recognized safe action is available on this page." in notes
+    ):
         # Older runs recorded this pre-form detection bug as manual_required.
         # It is safe to retry after an adapter/classification update because no
         # form action took place.
         return True
     return status == "failed" and any(
-        signature in notes
-        for signature in ("ERR_QUIC_PROTOCOL_ERROR", "ERR_NETWORK_ACCESS_DENIED")
+        signature in notes for signature in ("ERR_QUIC_PROTOCOL_ERROR", "ERR_NETWORK_ACCESS_DENIED")
     )
 
 
@@ -397,8 +399,9 @@ def click_external_start_action(page) -> str:
     return ""
 
 
-
-def advance_external_apply(page, resume_path: Path, candidate: dict) -> tuple[bool, list[str], list[str], str]:
+def advance_external_apply(
+    page, resume_path: Path, candidate: dict
+) -> tuple[bool, list[str], list[str], str]:
     resume_uploaded = False
     fields_filled = []
     notes = []
@@ -436,7 +439,6 @@ def advance_external_apply(page, resume_path: Path, candidate: dict) -> tuple[bo
         break
 
     return resume_uploaded, sorted(set(fields_filled)), notes, page_state
-
 
 
 def value_for_label(label: str, candidate: dict) -> tuple[str, str] | tuple[None, None]:
@@ -490,7 +492,11 @@ def fill_safe_fields(page, candidate: dict) -> list[str]:
                 if not field.is_visible(timeout=1000) or not field.is_enabled(timeout=1000):
                     continue
 
-                existing = field.input_value(timeout=1000) if selector.startswith("input") else field.inner_text(timeout=1000)
+                existing = (
+                    field.input_value(timeout=1000)
+                    if selector.startswith("input")
+                    else field.inner_text(timeout=1000)
+                )
                 if existing.strip():
                     continue
 
@@ -507,7 +513,9 @@ def fill_safe_fields(page, candidate: dict) -> list[str]:
     return sorted(set(filled))
 
 
-def advance_easy_apply(page, resume_path: Path, candidate: dict) -> tuple[bool, list[str], list[str]]:
+def advance_easy_apply(
+    page, resume_path: Path, candidate: dict
+) -> tuple[bool, list[str], list[str]]:
     resume_uploaded = False
     fields_filled = []
     notes = []
@@ -546,7 +554,6 @@ def detect_final_submit_buttons(page) -> list[str]:
     return labels
 
 
-
 def process_job(context, job: dict, profile: dict, existing_records: list[dict]) -> dict:
     page = context.new_page()
     resume_path = Path(profile.get("resume_path", ""))
@@ -575,7 +582,11 @@ def process_job(context, job: dict, profile: dict, existing_records: list[dict])
         else:
             page.wait_for_timeout(3000)
 
-            new_pages = [candidate_page for candidate_page in context.pages if candidate_page not in pages_before]
+            new_pages = [
+                candidate_page
+                for candidate_page in context.pages
+                if candidate_page not in pages_before
+            ]
             if new_pages:
                 page = new_pages[-1]
                 page.wait_for_load_state("domcontentloaded", timeout=30000)
@@ -612,9 +623,7 @@ def process_job(context, job: dict, profile: dict, existing_records: list[dict])
                     status = page_state
 
             if profile.get("safe_autofill", True) and apply_type != "easy_apply":
-                fields_filled = sorted(
-                    set(fields_filled + fill_safe_fields(page, candidate))
-                )
+                fields_filled = sorted(set(fields_filled + fill_safe_fields(page, candidate)))
 
             final_buttons = detect_final_submit_buttons(page)
             if final_buttons:
@@ -679,6 +688,7 @@ def _process_job_browser_agent(
     """Production application path: agent execution plus strict evidence."""
     from agent.agent import run_agent
     from agent.types import TaskInfo
+    from agent.assistance import Assistance
 
     page = context.new_page()
     resume_path = Path(profile.get("resume_path", ""))
@@ -690,6 +700,8 @@ def _process_job_browser_agent(
     result = None
     evidence = None
     submit_confirmed = False
+    assistance = Assistance(job)
+    profile_share_declined = False
 
     def confirm_final_submit(snapshot, command) -> bool:
         nonlocal submit_confirmed
@@ -698,17 +710,33 @@ def _process_job_browser_agent(
         print(f"  Job: {job.get('title', '')} at {job.get('company', '')}")
         print(f"  URL: {snapshot.url}")
         print(f"  Control: {command.target or 'final submit'}")
-        answer = input("Type SUBMIT to send this application, or press Enter to keep it for review: ")
+        answer = input(
+            "Type SUBMIT to send this application, or press Enter to keep it for review: "
+        )
         submit_confirmed = answer.strip() == "SUBMIT"
         return submit_confirmed
 
     def confirm_external_apply(snapshot, command) -> bool:
+        nonlocal profile_share_declined
+        if assistance.enabled:
+            response = assistance.ask(
+                page,
+                snapshot,
+                "LinkedIn may share your profile with this job poster. Allow this application to continue?",
+                kind="profile_share",
+            )
+            profile_share_declined = response["action"] == "skip"
+            return response["action"] == "approve"
         print()
         print("EXTERNAL APPLY REVIEW")
         print(f"  Job: {job.get('title', '')} at {job.get('company', '')}")
         print(f"  URL: {snapshot.url}")
-        print("  LinkedIn may share your profile with the job poster before opening an external application.")
-        answer = input("Type APPLY to share your profile and continue, or press Enter to keep this job for review: ")
+        print(
+            "  LinkedIn may share your profile with the job poster before opening an external application."
+        )
+        answer = input(
+            "Type APPLY to share your profile and continue, or press Enter to keep this job for review: "
+        )
         return answer.strip() == "APPLY"
 
     try:
@@ -720,14 +748,55 @@ def _process_job_browser_agent(
             candidate=candidate,
         )
 
-        result = run_agent(
-            page,
-            task=task,
-            submit_approval=confirm_final_submit if allow_user_confirmed_submit else None,
-            external_apply_approval=confirm_external_apply if allow_external_apply else None,
-        )
+        all_timeline, all_fields = [], []
+        opened, uploaded, iterations = False, False, 0
+        active_page = page
+        for help_round in range(21):
+            result = run_agent(
+                active_page,
+                task=task,
+                submit_approval=confirm_final_submit if allow_user_confirmed_submit else None,
+                external_apply_approval=confirm_external_apply
+                if allow_external_apply or assistance.enabled
+                else None,
+                **({"on_field_verified": assistance.verified} if assistance.enabled else {}),
+            )
+            active_page = result.active_page or active_page
+            result.active_page = active_page
+            all_timeline.extend(result.timeline)
+            all_fields.extend(result.fields_filled)
+            opened = opened or result.application_form_opened
+            uploaded = uploaded or result.resume_uploaded
+            iterations += result.iterations
+            if (
+                not assistance.enabled
+                or profile_share_declined
+                or help_round == 20
+                or result.status
+                not in {
+                    "MANUAL_REQUIRED",
+                    "FAILED",
+                    "ERROR",
+                    "TIMEOUT",
+                    "LOGIN_REQUIRED",
+                    "CAPTCHA_DETECTED",
+                    "UNSUPPORTED",
+                }
+            ):
+                break
+            if not assistance.resolve(result, task):
+                notes.append("Application help ended or this job was skipped.")
+                break
+            active_page = result.active_page or active_page
+        result.timeline = all_timeline
+        result.fields_filled = list(dict.fromkeys(all_fields))
+        result.application_form_opened = opened
+        result.resume_uploaded = uploaded
+        result.iterations = iterations
 
-        notes.append(f"Agent completed in {result.iterations} iterations with status {result.status}")
+        notes.append(
+            f"Agent completed in {result.iterations} iterations with status {result.status}"
+        )
         notes.append(f"Last action: {result.last_action}")
         if result.reason:
             notes.append(result.reason)
@@ -759,10 +828,25 @@ def _process_job_browser_agent(
             "FAILED": "failed",
             "ERROR": "failed",
             "TIMEOUT": "failed",
-            "SUBMISSION_DETECTED": "submitted_user_confirmed" if submit_confirmed else "manual_required",
+            "SUBMISSION_DETECTED": "submitted_user_confirmed"
+            if submit_confirmed
+            else "manual_required",
         }
         if result.status == "REVIEW_READY_CANDIDATE" and evidence.verified:
             status = "review_ready"
+            if assistance.enabled:
+                response = assistance.ask(
+                    result_page,
+                    result.snapshot,
+                    "The application is ready for your final review. Review it in the open browser.",
+                    kind="final_review",
+                )
+                if response["action"] == "resume" and not result_page.is_closed():
+                    from agent.observe import observe_page
+                    from agent.verifier import VerificationStatus, Verifier
+
+                    if Verifier().verify(observe_page(result_page)) == VerificationStatus.SUCCESS:
+                        status = "submitted_manually"
         elif result.status == "REVIEW_READY_CANDIDATE":
             status = "verification_failed"
             notes.append("Final submit was detected, but review-ready evidence was incomplete.")
@@ -770,7 +854,9 @@ def _process_job_browser_agent(
             result.status == "MANUAL_REQUIRED"
             and result.snapshot is not None
             and result.snapshot.page_type == "job_details"
-            and "No recognized safe action is available" in result.reason
+            and any(message in result.reason for message in (
+                "No recognized safe action is available", "No LinkedIn application entry control",
+            ))
         ):
             status = "entry_action_not_found"
         elif (
@@ -800,7 +886,14 @@ def _process_job_browser_agent(
         except Exception:
             final_apply_url = ""
     finally:
+        assistance.close()
         try:
+            if (
+                result is not None
+                and result.active_page is not None
+                and result.active_page is not page
+            ):
+                result.active_page.close()
             page.close()
         except Exception:
             pass
@@ -855,8 +948,7 @@ def main(argv: list[str] | None = None) -> None:
         if (
             not is_retryable_application_record(record)
             and not (
-                record.get("status") == "ready_for_review"
-                and not record.get("resume_uploaded")
+                record.get("status") == "ready_for_review" and not record.get("resume_uploaded")
             )
         )
     }
@@ -878,8 +970,12 @@ def main(argv: list[str] | None = None) -> None:
             else "Final submission is blocked."
         )
     )
-    if not args.confirm_external_apply:
-        print("Generic LinkedIn Apply requires --confirm-external-apply because it can share your profile.")
+    from agent.assistance import Assistance
+
+    if not args.confirm_external_apply and not Assistance({}).enabled:
+        print(
+            "Generic LinkedIn Apply requires --confirm-external-apply because it can share your profile."
+        )
 
     attempt_records: list[dict] = []
 
@@ -888,7 +984,9 @@ def main(argv: list[str] | None = None) -> None:
 
         try:
             for index, job in enumerate(pending_jobs, start=1):
-                print(f"[{index}/{len(pending_jobs)}] Preparing {job.get('company')} - {job.get('title')}")
+                print(
+                    f"[{index}/{len(pending_jobs)}] Preparing {job.get('company')} - {job.get('title')}"
+                )
 
                 record = _process_job_browser_agent(
                     context,
@@ -910,10 +1008,14 @@ def main(argv: list[str] | None = None) -> None:
                         "ats": record.get("ats", "unknown"),
                         "started_at": record["timestamp"],
                         "status": record["status"],
-                        "failure_reason": record["notes"] if record["status"] != "review_ready" else "",
+                        "failure_reason": record["notes"]
+                        if record["status"] != "review_ready"
+                        else "",
                         "fields_completed": record["fields_filled"],
                         "resume_uploaded": record["resume_uploaded"],
-                        "final_review_detected": bool((record.get("evidence") or {}).get("final_review_detected")),
+                        "final_review_detected": bool(
+                            (record.get("evidence") or {}).get("final_review_detected")
+                        ),
                         "screenshot_path": record["screenshot"],
                         "final_url": record["apply_url"],
                         "evidence": record.get("evidence", {}),
@@ -948,9 +1050,7 @@ def main(argv: list[str] | None = None) -> None:
         "job_apply_redirect_lost",
         "job_unavailable",
     }
-    if attempt_records and all(
-        record.get("status") in unsuccessful for record in attempt_records
-    ):
+    if attempt_records and all(record.get("status") in unsuccessful for record in attempt_records):
         raise SystemExit("No application reached a reviewable state; inspect the recorded notes.")
 
 
